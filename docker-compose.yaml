@@ -1,0 +1,97 @@
+name: gameplays-staging
+services:
+  traefik:
+    image: traefik:v2.10
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - traefik-config:/etc/traefik
+      - traefik-certs:/etc/traefik/certs
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    command:
+      - "--providers.docker=true"
+      - "--entrypoints.web.address=:80"
+      - "--entrypoints.websecure.address=:443"
+      - "--entrypoints.websecure.http.tls=true"
+      - "--providers.file.filename=/etc/traefik/traefik_dynamic.yaml"
+      - "--providers.file.watch=true"
+    restart: always
+
+  backend:
+    image: gameplays-api:latest
+    env_file:
+      - ./staging.env
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.backend.rule=Host(`gameplays.staging`) && PathPrefix(`/api`) || Host(`www.gameplays.staging`) && PathPrefix(`/api`)"
+      - "traefik.http.routers.backend.entrypoints=websecure"
+      - "traefik.http.routers.backend.tls=true"
+      - "traefik.http.services.backend.loadbalancer.server.port=80"
+
+      # CORS middleware labels
+      - "traefik.http.middlewares.backend-cors.headers.accesscontrolalloworiginlist=https://gameplays.staging"
+      - "traefik.http.middlewares.backend-cors.headers.accesscontrolallowmethods=GET,OPTIONS,PUT,POST,DELETE"
+      - "traefik.http.middlewares.backend-cors.headers.accesscontrolallowheaders=Content-Type,Authorization"
+      - "traefik.http.middlewares.backend-cors.headers.accesscontrolallowcredentials=true"
+      - "traefik.http.middlewares.backend-cors.headers.accesscontrolexposeheaders=Authorization"
+      - "traefik.http.middlewares.backend-cors.headers.accesscontrolmaxage=100"
+      - "traefik.http.middlewares.backend-cors.headers.addvaryheader=true"
+
+      # Attach the middleware to the router
+      - "traefik.http.routers.backend.middlewares=backend-cors"
+    restart: always
+
+  frontend:
+    image: gameplays-web:latest
+    env_file:
+      - ./staging.env
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.frontend.rule=Host(`gameplays.staging`) || Host(`www.gameplays.staging`)"
+      - "traefik.http.routers.frontend.entrypoints=websecure"
+      - "traefik.http.routers.frontend.tls=true"
+      - "traefik.http.services.frontend.loadbalancer.server.port=80"
+    restart: always
+
+  mysql:
+    image: mysql:8.0
+    env_file:
+      - ./mysql.env
+    volumes:
+      - mysql-data:/var/lib/mysql
+    restart: always
+
+  mysql-cron-backup:
+    image: fradelg/mysql-cron-backup
+    depends_on:
+      - mysql
+    volumes:
+      - mysql-backup:/backup
+    env_file:
+      - ./mysql-backup.env
+    labels:
+      - "traefik.enable=false"
+    restart: unless-stopped
+
+  config-helper:
+    image: alpine
+    volumes:
+      - traefik-config:/etc/traefik
+      - traefik-certs:/etc/traefik/certs
+      - ./config/:/tmp:ro
+    entrypoint: ["/bin/sh", "-c"]
+    command: 
+      - |
+        mkdir -p /etc/traefik/certs
+        cp /tmp/traefik_dynamic.yaml /etc/traefik/.
+        cp /tmp/gameplays.staging.pem /etc/traefik/certs/.
+        cp /tmp/gameplays.staging-key.pem /etc/traefik/certs/.
+        echo "Config copied into volume."
+    restart: no
+
+volumes:
+  traefik-certs:
+  traefik-config:
+  mysql-backup:
+  mysql-data:

@@ -1,0 +1,39 @@
+tls:
+  certificates:
+    - certFile: /etc/traefik/certs/gameplays.staging.pem
+      keyFile: /etc/traefik/certs/gameplays.staging-key.pem
+
+  options:
+    default:
+      minVersion: VersionTLS12
+
+http:
+  routers:
+    backend:
+      rule: "(Host(`gameplays.staging`) && PathPrefix(`/api`)) || (Host(`www.gameplays.staging`) && PathPrefix(`/api`))"
+      entryPoints:
+        - websecure
+      tls:
+        options: default
+      service: backend
+
+    frontend:
+      rule: "Host(`gameplays.staging`) || Host(`www.gameplays.staging`)"
+      entryPoints:
+        - websecure
+      tls:
+        options: default
+      service: frontend
+
+  services:
+    backend:
+      loadBalancer:
+        servers:
+          - url: "http://backend:80"
+        passHostHeader: true
+
+    frontend:
+      loadBalancer:
+        servers:
+          - url: "http://frontend:80"
+        passHostHeader: true
